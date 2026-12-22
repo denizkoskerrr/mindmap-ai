@@ -1,0 +1,99 @@
+.page-shell {
+  display: grid;
+  min-height: 100vh;
+  place-items: center;
+  padding: 32px 20px;
+  background:
+    radial-gradient(ellipse at 15% 15%, rgb(184 204 255 / 40%), transparent 36%),
+    radial-gradient(ellipse at 85% 80%, rgb(208 198 255 / 32%), transparent 34%),
+    #f4f6fb;
+}
+
+.status-card {
+  width: min(100%, 650px);
+  padding: clamp(30px, 7vw, 64px);
+  border: 1px solid rgb(213 220 235 / 80%);
+  border-radius: 24px;
+  background: rgb(255 255 255 / 88%);
+  box-shadow: 0 24px 80px rgb(42 58 100 / 10%);
+}
+
+.brand-mark {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  border-radius: 14px;
+  background: #e7ebff;
+  color: #4a55b8;
+  font-size: 20px;
+  font-weight: 750;
+}
+
+.eyebrow {
+  margin: 30px 0 12px;
+  color: #5969bc;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+h1 {
+  max-width: 520px;
+  margin: 0;
+  font-size: clamp(32px, 6vw, 48px);
+  letter-spacing: -0.045em;
+  line-height: 1.08;
+}
+
+.intro {
+  max-width: 480px;
+  margin: 20px 0 30px;
+  color: #667085;
+  font-size: 16px;
+  line-height: 1.7;
+}
+
+.connection {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: #f3f5fa;
+  color: #48536a;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.connection-dot { width: 9px; height: 9px; border-radius: 50%; background: #8790a4; }
+.connection--connected { background: #edf8f1; color: #20633b; }
+.connection--connected .connection-dot { background: #28a45a; }
+.connection--unavailable { background: #fff4e8; color: #86551b; }
+.connection--unavailable .connection-dot { background: #db8c2d; }
+
+footer {
+  margin-top: 34px;
+  color: #8b93a5;
+  font-size: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root { color: #edf0fa; background: #111827; }
+  .page-shell {
+    background:
+      radial-gradient(ellipse at 15% 15%, rgb(67 79 150 / 30%), transparent 36%),
+      radial-gradient(ellipse at 85% 80%, rgb(83 57 123 / 22%), transparent 34%),
+      #111827;
+  }
+  .status-card { border-color: #30394d; background: rgb(28 37 55 / 92%); }
+  .brand-mark { background: #30395f; color: #c4caff; }
+  .eyebrow { color: #a9b4ff; }
+  .intro { color: #a9b2c4; }
+  .connection { background: #273145; color: #d2d8e5; }
+  .connection--connected { background: #1d3b30; color: #b8e9c9; }
+  .connection--unavailable { background: #443423; color: #f1d1a3; }
+  footer { color: #8993a7; }
+}

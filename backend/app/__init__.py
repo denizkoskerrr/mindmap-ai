@@ -1,0 +1,1 @@
+"""MindMap AI backend application."""
