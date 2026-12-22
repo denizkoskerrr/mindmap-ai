@@ -3,9 +3,11 @@
 import argparse
 import csv
 import hashlib
+import io
 import json
 import re
 from pathlib import Path
+from typing import TextIO
 
 from pydantic import ValidationError
 
@@ -30,25 +32,43 @@ def sha256_file(path: Path) -> str:
 
 def validate_interaction_csv(path: Path) -> list[InteractionRecord]:
     """Read and validate every CSV row before any output files are written."""
-    records: list[InteractionRecord] = []
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as input_file:
-            reader = csv.DictReader(input_file)
-            if reader.fieldnames is None:
-                raise DatasetValidationError("CSV file has no header")
-            if set(reader.fieldnames) != set(CSV_FIELDS):
-                missing = sorted(set(CSV_FIELDS) - set(reader.fieldnames))
-                extra = sorted(set(reader.fieldnames) - set(CSV_FIELDS))
-                raise DatasetValidationError(
-                    f"CSV columns do not match schema; missing={missing}, extra={extra}"
-                )
-            for row_number, row in enumerate(reader, start=2):
-                try:
-                    records.append(InteractionRecord.model_validate(row))
-                except ValidationError as error:
-                    raise DatasetValidationError(f"Invalid row {row_number}: {error}") from error
+            return _validate_interaction_csv_stream(input_file)
     except UnicodeDecodeError as error:
         raise DatasetValidationError("CSV must be UTF-8 encoded") from error
+
+
+def validate_interaction_csv_bytes(content: bytes) -> list[InteractionRecord]:
+    """Validate a byte snapshot without reopening the source path.
+
+    Persistence uses this entry point so the digest and parsed rows come from
+    the same immutable bytes. Path-based ingestion remains streaming.
+    """
+    try:
+        text_content = content.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise DatasetValidationError("CSV must be UTF-8 encoded") from error
+    return _validate_interaction_csv_stream(io.StringIO(text_content, newline=""))
+
+
+def _validate_interaction_csv_stream(input_file: TextIO) -> list[InteractionRecord]:
+    """Validate all data rows from an already-open text stream."""
+    records: list[InteractionRecord] = []
+    reader = csv.DictReader(input_file)
+    if reader.fieldnames is None:
+        raise DatasetValidationError("CSV file has no header")
+    if set(reader.fieldnames) != set(CSV_FIELDS):
+        missing = sorted(set(CSV_FIELDS) - set(reader.fieldnames))
+        extra = sorted(set(reader.fieldnames) - set(CSV_FIELDS))
+        raise DatasetValidationError(
+            f"CSV columns do not match schema; missing={missing}, extra={extra}"
+        )
+    for row_number, row in enumerate(reader, start=2):
+        try:
+            records.append(InteractionRecord.model_validate(row))
+        except ValidationError as error:
+            raise DatasetValidationError(f"Invalid row {row_number}: {error}") from error
     if not records:
         raise DatasetValidationError("CSV contains no interaction records")
     return records

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+from base64 import b64decode, urlsafe_b64encode
+from binascii import Error as Base64DecodeError
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, cast
@@ -20,6 +22,9 @@ IdentityKey = tuple[EntityType, str]
 SUPPORTED_ENTITY_TYPES = frozenset({"subject", "topic", "question", "student", "session"})
 _LOOKUP_BATCH_SIZE = 200
 _UUID_NAME_FORMAT = "mindmap-ai-identity-v2"
+COMPOSITE_SESSION_ID_PREFIX = "session-v1:"
+COMPOSITE_SESSION_ID_VERSION_MARKER = "mindmap-ai-session-identity-v1"
+_MAX_COMPOSITE_SESSION_ID_LENGTH = 1536
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +63,7 @@ def deterministic_internal_id(
     """
     _validate_dataset_key(dataset_key)
     validated_entity_type = _validate_entity_type(entity_type)
-    validated_external_id = _validate_external_id(external_id)
+    validated_external_id = _validate_external_id(external_id, validated_entity_type)
     identity_name = json.dumps(
         [_UUID_NAME_FORMAT, dataset_key, validated_entity_type, validated_external_id],
         ensure_ascii=True,
@@ -92,7 +97,7 @@ def resolve_external_identities(
                 f"Identity request {index} must be an IdentityRequest instance"
             )
         entity_type = _validate_entity_type(request.entity_type)
-        external_id = _validate_external_id(request.external_id)
+        external_id = _validate_external_id(request.external_id, entity_type)
         key = (entity_type, external_id)
         if key not in seen:
             seen.add(key)
@@ -202,12 +207,91 @@ def _validate_entity_type(entity_type: str) -> EntityType:
     return cast(EntityType, entity_type)
 
 
-def _validate_external_id(external_id: str) -> str:
+def _validate_external_id(external_id: str, entity_type: EntityType) -> str:
     if not isinstance(external_id, str) or not external_id.strip():
         raise IdentityValidationError("external_id must not be empty or whitespace-only")
-    if len(external_id) > 120:
-        raise IdentityValidationError("external_id must not exceed 120 characters")
+    if "\x00" in external_id:
+        raise IdentityValidationError("external_id must not contain PostgreSQL-incompatible NUL")
+    try:
+        external_id.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as error:
+        raise IdentityValidationError(
+            "external_id must contain valid Unicode scalar values"
+        ) from error
+    is_composite_session_id = (
+        entity_type == "session"
+        and len(external_id) > 120
+        and external_id.startswith(COMPOSITE_SESSION_ID_PREFIX)
+    )
+    maximum_length = _MAX_COMPOSITE_SESSION_ID_LENGTH if is_composite_session_id else 120
+    if len(external_id) > maximum_length:
+        raise IdentityValidationError(f"external_id must not exceed {maximum_length} characters")
+    if is_composite_session_id:
+        _validate_composite_session_id(external_id.removeprefix(COMPOSITE_SESSION_ID_PREFIX))
     return external_id
+
+
+def _validate_composite_session_id(encoded_value: str) -> None:
+    """Require the canonical encoding emitted by the persistence session-key encoder."""
+    if not encoded_value or any(
+        character not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
+        for character in encoded_value
+    ):
+        raise IdentityValidationError(
+            "Composite session external_id must contain unpadded URL-safe Base64"
+        )
+    try:
+        encoded_bytes = encoded_value.encode("ascii")
+        decoded_bytes = b64decode(
+            encoded_bytes + b"=" * (-len(encoded_bytes) % 4), altchars=b"-_", validate=True
+        )
+    except (Base64DecodeError, UnicodeEncodeError, ValueError) as error:
+        raise IdentityValidationError(
+            "Composite session external_id contains invalid Base64"
+        ) from error
+
+    if urlsafe_b64encode(decoded_bytes).decode("ascii").rstrip("=") != encoded_value:
+        raise IdentityValidationError(
+            "Composite session external_id must use canonical Base64 encoding"
+        )
+    try:
+        decoded_text = decoded_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as error:
+        raise IdentityValidationError(
+            "Composite session external_id payload must be UTF-8"
+        ) from error
+    try:
+        payload = json.loads(decoded_text)
+    except (json.JSONDecodeError, RecursionError) as error:
+        raise IdentityValidationError(
+            "Composite session external_id payload must be valid JSON"
+        ) from error
+
+    if (
+        not isinstance(payload, list)
+        or len(payload) != 3
+        or payload[0] != COMPOSITE_SESSION_ID_VERSION_MARKER
+        or not isinstance(payload[1], str)
+        or not isinstance(payload[2], str)
+        or not payload[1].strip()
+        or not payload[2].strip()
+    ):
+        raise IdentityValidationError(
+            "Composite session external_id payload must be the expected versioned "
+            "student/session tuple"
+        )
+    try:
+        canonical_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
+            "utf-8", errors="strict"
+        )
+    except UnicodeEncodeError as error:
+        raise IdentityValidationError(
+            "Composite session external_id payload must contain valid Unicode scalar values"
+        ) from error
+    if canonical_json != decoded_bytes:
+        raise IdentityValidationError(
+            "Composite session external_id payload must use the canonical JSON representation"
+        )
 
 
 def _acquire_dataset_advisory_lock(session: Session, dataset_id: UUID) -> None:

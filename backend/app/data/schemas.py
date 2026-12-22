@@ -3,7 +3,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class InteractionRecord(BaseModel):
@@ -20,6 +20,14 @@ class InteractionRecord(BaseModel):
     response_time_ms: int = Field(ge=0)
     responded_at: datetime
     is_synthetic: bool
+
+    @field_validator("student_id", "topic_id", "question_id")
+    @classmethod
+    def reject_nul_in_database_bound_ids(cls, value: str) -> str:
+        """Reject raw identifiers that PostgreSQL VARCHAR cannot store."""
+        if "\x00" in value:
+            raise ValueError("database-bound external IDs must not contain NUL")
+        return value
 
 
 class DatasetProvenance(BaseModel):

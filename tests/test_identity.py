@@ -1,5 +1,7 @@
 """Unit tests for deterministic dataset-scoped identity resolution."""
 
+import json
+from base64 import urlsafe_b64encode
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,6 +18,7 @@ from app.data.importers.identity import (
     deterministic_internal_id,
     resolve_external_identities,
 )
+from app.data.importers.persistence import _session_identity_external_id
 from app.db.base import Base
 from app.models import Dataset, ExternalIdentity, User
 
@@ -119,6 +122,168 @@ def test_resolve_many_deduplicates_requests_and_preserves_exact_ids(db_session: 
         dataset.dataset_key, "question", "question-001"
     )
     assert len([row for row in db_session.new if isinstance(row, ExternalIdentity)]) == 5
+
+
+def test_raw_session_id_with_composite_prefix_remains_exact_and_valid(
+    db_session: Session,
+) -> None:
+    dataset = make_dataset(db_session)
+    raw_session_id = "session-v1:meeting:one"
+
+    resolved = resolve_external_identities(
+        db_session, dataset.id, [request("session", raw_session_id)]
+    )
+
+    assert resolved[("session", raw_session_id)] == deterministic_internal_id(
+        dataset.dataset_key, "session", raw_session_id
+    )
+    pending = [row for row in db_session.new if isinstance(row, ExternalIdentity)]
+    assert len(pending) == 1
+    assert pending[0].external_id == raw_session_id
+
+
+def test_exactly_120_character_prefixed_session_id_remains_raw() -> None:
+    """The legacy boundary is inclusive and never parses a short raw ID."""
+    raw_session_id = "session-v1:meeting:one" + "x" * (120 - len("session-v1:meeting:one"))
+
+    assert len(raw_session_id) == 120
+    assert deterministic_internal_id("identity-fixture-v1", "session", raw_session_id)
+
+
+def test_exactly_121_character_prefixed_non_token_is_rejected() -> None:
+    """IDs beyond the legacy limit must be valid composite tokens to use the extended limit."""
+    raw_session_id = "session-v1:meeting:one" + "x" * (121 - len("session-v1:meeting:one"))
+
+    assert len(raw_session_id) == 121
+    with pytest.raises(IdentityValidationError, match="URL-safe Base64"):
+        deterministic_internal_id("identity-fixture-v1", "session", raw_session_id)
+
+
+def test_exactly_121_character_generated_composite_token_is_valid() -> None:
+    """The extended format is accepted immediately above the legacy boundary."""
+    token = _session_identity_external_id("s", "x" * 41)
+
+    assert len(token) == 121
+    assert deterministic_internal_id("identity-fixture-v1", "session", token)
+
+
+def test_maximum_input_composite_session_token_passes_identity_validation(
+    db_session: Session,
+) -> None:
+    dataset = make_dataset(db_session)
+    token = _session_identity_external_id("\x00" * 80, "\x00" * 100)
+
+    resolved = resolve_external_identities(db_session, dataset.id, [request("session", token)])
+
+    assert len(token) == 1505
+    assert resolved[("session", token)] == deterministic_internal_id(
+        dataset.dataset_key, "session", token
+    )
+
+
+def test_valid_generated_composite_token_with_unicode_and_nul_components_is_accepted(
+    db_session: Session,
+) -> None:
+    """Only the encoded token is stored; exact component text is safely represented."""
+    dataset = make_dataset(db_session)
+    token = _session_identity_external_id("learner:青\x00" * 20, "session:one\x00" * 20)
+
+    resolved = resolve_external_identities(db_session, dataset.id, [request("session", token)])
+
+    assert len(token) > 120
+    assert resolved[("session", token)] == deterministic_internal_id(
+        dataset.dataset_key, "session", token
+    )
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "session-v1:" + "!" * 120,
+        "session-v1:" + "A" * 121,
+        "session-v1:" + "meeting:one" + "x" * 110,
+        _session_identity_external_id("student-001", "session-001" + "x" * 100)[:-1],
+        "session-v1:" + urlsafe_b64encode(b"\xff" + b" " * 120).decode("ascii").rstrip("="),
+        "session-v1:" + urlsafe_b64encode(b"not JSON " + b" " * 120).decode("ascii").rstrip("="),
+        "session-v1:"
+        + urlsafe_b64encode(
+            json.dumps(
+                ["wrong-version", "student-001", "session-001" + "x" * 100],
+                separators=(",", ":"),
+            ).encode()
+        )
+        .decode("ascii")
+        .rstrip("="),
+        "session-v1:"
+        + urlsafe_b64encode(
+            json.dumps(
+                ["mindmap-ai-session-identity-v1", "student-001" + "x" * 100],
+                separators=(",", ":"),
+            ).encode()
+        )
+        .decode("ascii")
+        .rstrip("="),
+    ],
+)
+def test_malformed_extended_composite_tokens_are_rejected(token: str) -> None:
+    """Extended IDs must be canonical tokens with the exact versioned tuple payload."""
+    assert len(token) > 120
+
+    with pytest.raises(IdentityValidationError):
+        deterministic_internal_id("identity-fixture-v1", "session", token)
+
+
+def test_noncanonical_base64_padding_bits_are_rejected() -> None:
+    """Alternate Base64 spellings cannot create a second identity for one payload."""
+    token = _session_identity_external_id("student-001", "session-001" + "x" * 100)
+    encoded = token.removeprefix("session-v1:")
+    for suffix in ("a", "ab", "abc"):
+        candidate = _session_identity_external_id("student-001" + suffix, "session-001" + "x" * 100)
+        candidate_encoded = candidate.removeprefix("session-v1:")
+        if len(candidate_encoded) % 4 in {2, 3}:
+            encoded = candidate_encoded
+            break
+    assert len(encoded) % 4 in {2, 3}
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    last_index = alphabet.index(encoded[-1])
+    noncanonical = encoded[:-1] + alphabet[last_index + 1]
+
+    assert len(token) > 120
+    with pytest.raises(IdentityValidationError, match="canonical Base64"):
+        deterministic_internal_id("identity-fixture-v1", "session", f"session-v1:{noncanonical}")
+
+
+def test_noncanonical_json_composite_payload_is_rejected() -> None:
+    """Whitespace or alternative JSON spellings are outside the encoder's exact format."""
+    payload = json.dumps(
+        ["mindmap-ai-session-identity-v1", "student-001", "session-001" + "x" * 100]
+    ).encode("utf-8")
+    token = "session-v1:" + urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+    with pytest.raises(IdentityValidationError, match="canonical JSON"):
+        deterministic_internal_id("identity-fixture-v1", "session", token)
+
+
+@pytest.mark.parametrize("entity_type", ["subject", "topic", "question", "student", "session"])
+def test_raw_external_ids_with_nul_are_rejected(db_session: Session, entity_type: str) -> None:
+    """Raw database-bound IDs cannot contain PostgreSQL's unsupported NUL character."""
+    dataset = make_dataset(db_session)
+
+    with pytest.raises(IdentityValidationError, match="NUL"):
+        resolve_external_identities(db_session, dataset.id, [request(entity_type, "id\x00tail")])
+
+    assert not [row for row in db_session.new if isinstance(row, ExternalIdentity)]
+
+
+def test_composite_session_identity_isolated_by_dataset_key(db_session: Session) -> None:
+    first_dataset = make_dataset(db_session, "session-scope-a-v1")
+    second_dataset = make_dataset(db_session, "session-scope-b-v1")
+    token = _session_identity_external_id("student-001", "shared-session")
+
+    first = resolve_external_identities(db_session, first_dataset.id, [request("session", token)])
+    second = resolve_external_identities(db_session, second_dataset.id, [request("session", token)])
+
+    assert first[("session", token)] != second[("session", token)]
 
 
 def test_repeated_resolution_reuses_pending_and_persisted_mappings(db_session: Session) -> None:
