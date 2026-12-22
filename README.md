@@ -30,11 +30,24 @@ The health check is available at `http://localhost:8000/api/v1/health`. Interact
 
 ## Database and data tools
 
-Set a private `DATABASE_URL` in `.env` before applying migrations. The example file contains placeholders only. Apply the initial schema to a reachable PostgreSQL instance with:
+### Local PostgreSQL
+
+Docker Compose runs only PostgreSQL 16. Copy the example to the root `.env` and replace the placeholder password. The same values configure the container and `DATABASE_URL` for SQLAlchemy/Alembic:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d postgres
+```
+
+Check container health and view logs with `docker compose ps` and `docker compose logs -f postgres`. Stop PostgreSQL while preserving its data with `docker compose stop postgres`; `docker compose down` also removes the container but preserves the named `postgres_data` volume. `docker compose down -v` removes that volume and permanently deletes the local database contents.
+
+Once the database is running, apply the initial schema to it with:
 
 ```powershell
 alembic -c backend/alembic.ini upgrade head
 ```
+
+The `DATABASE_URL` should match `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` in `.env`. `.env` is ignored by Git; do not commit real credentials.
 
 Generate synthetic events (all rows are explicitly marked synthetic):
 
