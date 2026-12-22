@@ -16,8 +16,9 @@ import pytest
 from sqlalchemy import create_engine, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
+from app.data.importers import cli as importer_cli
 from app.data.importers.identity import IdentityRequest, resolve_external_identities
 from app.data.importers.persistence import (
     ImportAlreadyPendingError,
@@ -240,6 +241,31 @@ def test_repeated_postgres_import_is_a_noop(postgres_session: Session, tmp_path)
         count_rows(postgres_session, StudentResponse),
         count_rows(postgres_session, StudySession),
     )
+
+
+def test_importer_cli_commits_new_import_and_reports_repeat(
+    postgres_session: Session,
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The real CLI commits a new import and reports a repeat without duplicate rows."""
+    csv_path, manifest_path = write_artifacts(tmp_path, [make_record()], "cli-persistence")
+    factory = sessionmaker(
+        bind=postgres_session.get_bind(), autoflush=False, expire_on_commit=False
+    )
+    monkeypatch.setattr(importer_cli, "get_session_factory", lambda: factory)
+    arguments = [str(csv_path), str(manifest_path)]
+
+    assert importer_cli.main(arguments) == 0
+    assert "Import committed" in capsys.readouterr().out
+    assert count_rows(postgres_session, DatasetImport) == 1
+    assert count_rows(postgres_session, StudentResponse) == 1
+
+    assert importer_cli.main(arguments) == 0
+    assert "Already imported" in capsys.readouterr().out
+    assert count_rows(postgres_session, DatasetImport) == 1
+    assert count_rows(postgres_session, StudentResponse) == 1
 
 
 def test_postgres_transaction_rollback_discards_entire_import(

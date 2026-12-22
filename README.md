@@ -67,6 +67,14 @@ Print descriptive counts and distributions for a validated event CSV:
 python -m app.data.analysis datasets/raw/synthetic_interactions.csv
 ```
 
+Import an already processed CSV with its provenance manifest into PostgreSQL:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.data.importers.cli datasets/processed/synthetic-student-interactions-393b6017bf2b.csv datasets/processed/synthetic-student-interactions-393b6017bf2b.manifest.json
+```
+
+The command does not regenerate or preprocess the files. It commits a newly prepared import and reports an existing matching import without writing duplicate rows.
+
 Data schema, provenance, and license guidance are documented under `docs/architecture/` and `docs/research/`. Dataset files are excluded from Git.
 
 Backend checks, from the repository root:

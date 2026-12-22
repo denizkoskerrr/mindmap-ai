@@ -48,6 +48,16 @@ The current implementation assumes PostgreSQL's default `READ COMMITTED` isolati
 
 `already_imported` means a matching import is visible in the current transaction and this service call did not prepare it. It makes no durability claim. Only the caller's commit establishes durability.
 
+## CLI entry point
+
+`backend/app/data/importers/cli.py` is the transaction-owning command wrapper. It uses the configured `get_session_factory()`, calls `persist_processed_csv` once, commits a `prepared` result, and rolls back the read transaction for `already_imported`. Any import or commit exception triggers rollback, a concise error on stderr, and exit code 1; successful outcomes exit 0. The session is always closed. The CLI accepts the processed CSV and manifest paths as positional arguments and does not regenerate either file.
+
+From the repository root in PowerShell, the first synthetic import command is:
+
+```powershell
+.\.venv\Scripts\python.exe -m app.data.importers.cli datasets/processed/synthetic-student-interactions-393b6017bf2b.csv datasets/processed/synthetic-student-interactions-393b6017bf2b.manifest.json
+```
+
 ## Session identity migration
 
 The session composite is encoded as `session-v1:` plus unpadded URL-safe Base64 of UTF-8 compact JSON `["mindmap-ai-session-identity-v1", student_external_id, source_session_external_id]`. For values longer than the 120-character legacy limit, Identity Service checks strict and canonical Base64, strict UTF-8, the exact versioned three-string tuple, and canonical JSON. Raw session external IDs up to 120 characters remain opaque and are not interpreted by their prefix. The largest token possible from current schema limits is 1,505 characters. Raw database-bound external IDs reject U+0000 because PostgreSQL `VARCHAR` cannot store it. NUL in components of a composite token remains representable because they are encoded before storage; the separate raw student identity still rejects NUL. The project UUID namespace and `mindmap-ai-identity-v2` UUID name strategy are unchanged; the session UUID changes because the identity service now receives the composite token instead of the raw source session ID.
