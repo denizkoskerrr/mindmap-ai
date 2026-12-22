@@ -24,6 +24,9 @@ def test_relational_models_have_expected_tables_and_valid_relationships() -> Non
         "study_sessions",
         "student_responses",
         "knowledge_states",
+        "datasets",
+        "dataset_imports",
+        "external_identities",
     }
     engine = create_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)

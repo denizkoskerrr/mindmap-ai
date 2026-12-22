@@ -1,6 +1,7 @@
 """Normalized learning domain tables."""
 
 from datetime import datetime
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -21,6 +22,9 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+
+if TYPE_CHECKING:
+    from app.models.import_tracking import DatasetImport
 
 question_topics = Table(
     "question_topics",
@@ -150,7 +154,19 @@ class StudentResponse(Base):
     __tablename__ = "student_responses"
     __table_args__ = (
         CheckConstraint("response_time_ms >= 0", name="ck_response_time_nonnegative"),
+        CheckConstraint(
+            "source_row_number IS NULL OR source_row_number > 0",
+            name="ck_student_responses_source_row_positive",
+        ),
+        CheckConstraint(
+            "(dataset_import_id IS NULL AND source_row_number IS NULL) "
+            "OR (dataset_import_id IS NOT NULL AND source_row_number IS NOT NULL)",
+            name="ck_student_responses_import_lineage_pair",
+        ),
         Index("ix_student_responses_session_time", "study_session_id", "responded_at"),
+        UniqueConstraint(
+            "dataset_import_id", "source_row_number", name="uq_student_responses_import_row"
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -164,9 +180,14 @@ class StudentResponse(Base):
     response_time_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     responded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     is_synthetic: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    dataset_import_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("dataset_imports.id", ondelete="RESTRICT")
+    )
+    source_row_number: Mapped[int | None] = mapped_column(Integer)
 
     study_session: Mapped[StudySession] = relationship(back_populates="responses")
     question: Mapped[Question] = relationship(back_populates="responses")
+    dataset_import: Mapped["DatasetImport | None"] = relationship(back_populates="responses")
 
 
 class KnowledgeState(Base):

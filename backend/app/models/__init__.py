@@ -1,5 +1,6 @@
 """Relational data models."""
 
+from app.models.import_tracking import Dataset, DatasetImport, ExternalIdentity
 from app.models.learning import (
     KnowledgeState,
     Question,
@@ -12,6 +13,9 @@ from app.models.learning import (
 )
 
 __all__ = [
+    "Dataset",
+    "DatasetImport",
+    "ExternalIdentity",
     "KnowledgeState",
     "Question",
     "StudySession",
