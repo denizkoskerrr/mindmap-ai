@@ -1,6 +1,7 @@
 """Validated schemas for dataset records and provenance."""
 
 from datetime import datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,7 +15,7 @@ class InteractionRecord(BaseModel):
     session_id: str = Field(min_length=1, max_length=100)
     topic_id: str = Field(min_length=1, max_length=80)
     question_id: str = Field(min_length=1, max_length=80)
-    difficulty: float = Field(ge=0, le=1)
+    difficulty: Decimal = Field(ge=Decimal("0"), le=Decimal("1"))
     is_correct: bool
     response_time_ms: int = Field(ge=0)
     responded_at: datetime
